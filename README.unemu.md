@@ -16,6 +16,16 @@ Base: upstream `rel-1.17.0` (`b52ca86e094d19b58e2304417787e96b940e39c6`).
   stopped with an invalid opcode on a real 386. The swap is now computed in
   C; with `-march=i386` gcc does not emit `bswap` for it. Intended for
   upstream submission.
+- `vgasrc: bochsvga: drop modes whose depth the interface refuses` —
+  `bochsvga_setup()` removed only the modes above the GETCAPS maximum width
+  or depth or beyond the video memory. A Bochs VBE (DISPI) implementation
+  that refuses a lower depth, for example one without the 4bpp planar modes
+  102h, 104h and 106h, ignores the BPP write, yet those modes stayed listed
+  and setting one reported success with the previous depth still in place.
+  Each mode's depth is now written to BPP and read back at init, while
+  DISPI is disabled, and refused depths are removed. Bochs and QEMU accept
+  every depth in the mode table, so their mode lists do not change.
+  Intended for upstream submission.
 
 ## Building
 

@@ -298,6 +298,23 @@ bochsvga_set_mode(struct vgamode_s *vmode_g, int flags)
  * Init
  ****************************************************************/
 
+// Check that the interface accepts a pixel depth.  GETCAPS reports only
+// the maximum depth, and an implementation may refuse lower ones (some
+// omit the 4bpp planar modes); a refused BPP write leaves the register
+// unchanged.  Writing BPP is only harmless while DISPI is disabled, so an
+// interface found enabled is assumed to accept every depth.
+static int
+bochsvga_depth_supported(u16 en, u8 depth)
+{
+    if (en & VBE_DISPI_ENABLED)
+        return 1;
+    u16 old = dispi_read(VBE_DISPI_INDEX_BPP);
+    dispi_write(VBE_DISPI_INDEX_BPP, depth);
+    int ok = dispi_read(VBE_DISPI_INDEX_BPP) == depth;
+    dispi_write(VBE_DISPI_INDEX_BPP, old);
+    return ok;
+}
+
 int
 bochsvga_setup(void)
 {
@@ -367,7 +384,8 @@ bochsvga_setup(void)
         u32 mem = (height * DIV_ROUND_UP(width * vga_bpp(&m->info), 8)
                    * stdvga_vram_ratio(&m->info));
 
-        if (width > max_xres || depth > max_bpp || mem > totalmem) {
+        if (width > max_xres || depth > max_bpp || mem > totalmem
+            || !bochsvga_depth_supported(en, depth)) {
             dprintf(1, "Removing mode %x\n", GET_GLOBAL(m->mode));
             SET_VGA(m->mode, 0xffff);
         }
