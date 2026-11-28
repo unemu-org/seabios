@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # This file may be distributed under the terms of the GNU LGPLv3 license.
 #
-# Rebuild the two ROMs of the unemu release from this source tree alone:
-# the ISA SeaBIOS (out of unemu/config) and the standard-VGA SeaVGABIOS (out of
-# unemu/vgaconfig). Run from the top of an extracted release archive:
+# Rebuild the three ROMs of the unemu release from this source tree alone:
+# the ISA SeaBIOS (out of unemu/config), the standard-VGA SeaVGABIOS (out of
+# unemu/vgaconfig) and the Bochs VBE SeaVGABIOS (out of unemu/vgaconfig-bochs).
+# Run from the top of an extracted release archive:
 #     bash unemu/build.sh <output directory>
 # Needs an i686-elf GCC and binutils (CROSS_PREFIX, default i686-elf-), a host
 # C compiler (HOSTCC, default cc), Python 3, GNU make, tar and a SHA-256 tool.
@@ -17,6 +18,7 @@ HOSTCC="${HOSTCC:-cc}"
 VERSION="1.17.0"
 BIOS_SHA256="9aace5de21df74ba42243664454d1f2130c143fc04ce5b4e69c0c71e55e9b699"
 VGA_SHA256="1adc6c0fa72b93c5d0659575c992b1bf6f64fd451c444b2a735e22f0a3d6e925"
+VGA_BOCHS_SHA256="404d99b010bdf2ba09ef3caaccba7c7578bdec73456fb333e4f7408704d762c2"
 
 if command -v sha256sum >/dev/null 2>&1; then
 	SHA256=(sha256sum)
@@ -60,3 +62,4 @@ build() {
 
 build seabios-isa.bin config -unemupc98-isa "" bios.bin "$BIOS_SHA256"
 build seavgabios-stdvga.bin vgaconfig -unemupc-stdvga out/vgabios.bin vgabios.bin "$VGA_SHA256"
+build seavgabios-bochs.bin vgaconfig-bochs -unemupc-bochs out/vgabios.bin vgabios.bin "$VGA_BOCHS_SHA256"
