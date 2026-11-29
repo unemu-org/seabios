@@ -254,6 +254,13 @@ bda_save_restore(int cmd, u16 seg, void *data)
 struct vgamode_s *
 get_current_mode(void)
 {
+    // A multitasking OS keeps the standard video mode byte per task but
+    // not this BIOS's own BDA fields; trust the standard byte when the two
+    // disagree.
+    u8 mode = GET_BDA(video_mode);
+    if (mode != 0xff
+        && (GET_BDA_EXT(vbe_mode) & ~MF_VBEFLAGS) != mode)
+        return vgahw_find_mode(mode);
     return (void*)(GET_BDA_EXT(vgamode_offset)+0);
 }
 
