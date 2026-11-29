@@ -626,7 +626,7 @@ sercon_check_event(void)
     u16 addr = GET_LOW(sercon_port);
     u16 keycode;
     u8 byte, count = 0;
-    int seq;
+    int seq, i;
 
     // check to see if there is a active serial port
     if (!addr)
@@ -637,8 +637,12 @@ sercon_check_event(void)
     // flush pending output
     sercon_lazy_flush();
 
-    // read all available data
-    while (inb(addr + SEROFF_LSR) & 0x01) {
+    // read available data; bound the loop and stop on a missing port
+    // (LSR == 0xFF), since this runs from the timer irq
+    for (i = 0; i < sizeof(rx_buf); i++) {
+        u8 lsr = inb(addr + SEROFF_LSR);
+        if (lsr == 0xFF || !(lsr & 0x01))
+            break;
         byte = inb(addr + SEROFF_DATA);
         u8 rb = GET_LOW(rx_bytes);
         if (rb < sizeof(rx_buf)) {

@@ -26,6 +26,15 @@ Base: upstream `rel-1.17.0` (`b52ca86e094d19b58e2304417787e96b940e39c6`).
   DISPI is disabled, and refused depths are removed. Bochs and QEMU accept
   every depth in the mode table, so their mode lists do not change.
   Intended for upstream submission.
+- `sercon: stop the receive loop on a missing UART` — `sercon_check_event()`,
+  called from the INT 08h timer handler, read the receive buffer register
+  while the line status register had its data-ready bit set. A port that
+  answers FFh, which is what an absent UART returns and what a protected
+  mode OS such as Windows 95 returns to a DOS virtual machine that does not
+  own the port, has that bit set forever, so the handler never returned
+  once the port had passed the presence check at the start of the call.
+  The loop now stops on FFh and reads at most one receive buffer (16 bytes) per call.
+  Intended for upstream submission.
 
 ## Building
 
