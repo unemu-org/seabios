@@ -113,6 +113,53 @@ make_bios_readonly_intel(u16 bdf, u32 pam0)
 
 static int ShadowBDF = -1;
 
+// Shadow RAM control of the unemu emulators' generic ISA boards. These
+// boards have no PCI host bridge, so there are no PAM registers; instead a
+// board register at 51Ch write-protects C0000h-FFFFFh in sixteen 16 KiB
+// granules, bit n covering C0000h + n * 4000h, and 51Eh reads back an
+// identification word. Reads always return the shadow RAM; a board reset
+// clears the register, so the whole area starts writable. It is used only
+// when no i440FX or Q35 bridge was found, so PCI machines keep the PAM path,
+// and nothing is written to it unless the identification word reads back.
+#define PORT_UNEMU_SHADOW_PROTECT 0x051c
+#define PORT_UNEMU_SHADOW_ID      0x051e
+#define UNEMU_SHADOW_ID           0x5355
+
+// The identification word is the only detection: on any other machine the
+// port reads back the floating bus or an unrelated value.
+static int
+unemu_shadow_present(void)
+{
+    return inw(PORT_UNEMU_SHADOW_ID) == UNEMU_SHADOW_ID;
+}
+
+// The same granules make_bios_readonly_intel() write-protects through PAM:
+// the option ROMs from 0xc0000 up to the last ROM (or the upper memory
+// allocation limit), and the whole of 0xf0000-0x100000.
+static void
+make_bios_readonly_unemu(void)
+{
+    // No WBINVD, unlike the PAM path: these boards also carry an 80386,
+    // which lacks the instruction, and they model no cache to flush.
+    u32 romlast = BUILD_BIOS_ADDR, rommax = BUILD_BIOS_ADDR;
+    if (CONFIG_WRITABLE_UPPERMEMORY)
+        romlast = rom_get_last();
+    if (CONFIG_MALLOC_UPPERMEMORY)
+        rommax = rom_get_max();
+    u16 protect = 0xf000;
+    int i;
+    for (i=0; i<6; i++) {
+        u32 mem = BUILD_ROM_START + i * 32*1024;
+        if (romlast < mem + 16*1024 || rommax < mem + 32*1024) {
+            if (romlast >= mem && rommax >= mem + 16*1024)
+                protect |= 1 << (i * 2);
+            break;
+        }
+        protect |= 3 << (i * 2);
+    }
+    outw(protect, PORT_UNEMU_SHADOW_PROTECT);
+}
+
 // Make the 0xc0000-0x100000 area read/writable.
 void
 make_bios_writable(void)
@@ -143,6 +190,13 @@ make_bios_writable(void)
             return;
         }
     }
+    if (unemu_shadow_present()) {
+        // The whole area is already readable shadow RAM; drop the write
+        // protection. No static variable is written before this.
+        outw(0, PORT_UNEMU_SHADOW_PROTECT);
+        code_mutable_preinit();
+        return;
+    }
     dprintf(1, "Unable to unlock ram - bridge not found\n");
 }
 
@@ -155,6 +209,10 @@ make_bios_readonly(void)
     dprintf(3, "locking shadow ram\n");
 
     if (ShadowBDF < 0) {
+        if (unemu_shadow_present()) {
+            make_bios_readonly_unemu();
+            return;
+        }
         dprintf(1, "Unable to lock ram - bridge not found\n");
         return;
     }

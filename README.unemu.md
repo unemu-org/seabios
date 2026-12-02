@@ -35,6 +35,20 @@ Base: upstream `rel-1.17.0` (`b52ca86e094d19b58e2304417787e96b940e39c6`).
   once the port had passed the presence check at the start of the call.
   The loop now stops on FFh and reads at most one receive buffer (16 bytes) per call.
   Intended for upstream submission.
+- `shadow: lock shadow RAM on the unemu generic ISA boards` — these boards
+  have no PCI host bridge and so no PAM registers, and SeaBIOS left
+  C0000h-FFFFFh writable after POST. A protected-mode OS could then
+  overwrite the shadowed video BIOS: Windows 95's display driver clears
+  text memory through a window that reaches C0000h, and the next INT 10h
+  in a DOS virtual machine ran the cleared bytes. `make_bios_readonly()`,
+  `make_bios_writable()` and so `qemu_reboot()` now fall back to the
+  boards' shadow RAM control register (write-protect mask at port 51Ch,
+  identification word 5355h at port 51Eh), locking the same 16 KiB
+  granules as the PAM path. The i440FX and Q35 bridges are still searched
+  first, exactly as upstream does, so a PCI board keeps the PAM path
+  unchanged; the fallback only reads port 51Eh and writes nothing unless
+  that read returns the identification word. Emulator-specific; not for
+  upstream.
 
 ## Building
 
