@@ -10,6 +10,7 @@
 #include "hw/rtc.h" // rtc_use
 #include "list.h" // hlist_node
 #include "malloc.h" // free
+#include "memmap.h" // SYMBOL
 #include "output.h" // dprintf
 #include "romfile.h" // romfile_loadint
 #include "stacks.h" // struct mutex_s
@@ -325,33 +326,65 @@ call16(u32 eax, u32 edx, void *func)
 // Space for a stack for 16bit code.
 u8 ExtraStack[BUILD_EXTRA_STACK_SIZE+1] VARLOW __aligned(8);
 u8 *StackPos VARLOW;
+// Set from the moment an entry (or stack_hop) starts switching onto the
+// extra stack until it has switched off it again, except while
+// stack_hop_back() runs a function on the caller's stack.  A BIOS entry
+// made while it is set (for example by a supervisor that traps an I/O
+// access inside a handler and then calls the BIOS in the same context)
+// runs on its caller's stack instead of overwriting the live frame at
+// StackPos.
+u8 ExtraStackInUse VARLOW;
+// Separate stack for the resume entry.  After a CPU reset the interrupted
+// program may continue through 40h:67h with BIOS frames still live on the
+// extra stack, so resume must not use it.
+u8 ResumeStack[BUILD_RESUME_STACK_SIZE] VARLOW __aligned(8);
+
+// Forget all frames on the extra stack.  Only for paths that abandon
+// every context that may have been using it (POST, boot, S3 resume).
+void
+extra_stack_reset(void)
+{
+    ASSERT32FLAT();
+    StackPos = &ExtraStack[BUILD_EXTRA_STACK_SIZE] - SYMBOL(zonelow_base);
+    ExtraStackInUse = 0;
+}
 
 // Test if currently on the extra stack
 int
 on_extra_stack(void)
 {
-    return MODE16 && GET_SEG(SS) == SEG_LOW && getesp() > (u32)ExtraStack;
+    if (!MODE16 || GET_SEG(SS) != SEG_LOW)
+        return 0;
+    u32 esp = getesp();
+    return esp > (u32)ExtraStack
+        && esp <= (u32)ExtraStack + BUILD_EXTRA_STACK_SIZE;
 }
 
 // Switch to the extra stack and call a function.
 u32
 __stack_hop(u32 eax, u32 edx, void *func)
 {
-    if (on_extra_stack())
+    if (on_extra_stack() || GET_LOW(ExtraStackInUse))
         return ((u32 (*)(u32, u32))func)(eax, edx);
     ASSERT16();
-    u16 stack_seg = SEG_LOW;
+    SET_LOW(ExtraStackInUse, 1);
+    u32 stack_seg = SEG_LOW;
     u32 bkup_ss, bkup_esp;
     asm volatile(
         // Backup current %ss/%esp values.
         "movw %%ss, %w3\n"
         "movl %%esp, %4\n"
-        // Copy stack seg to %ds/%ss and set %esp
-        "movw %w6, %%ds\n"
-        "movw %w6, %%ss\n"
-        "movl %5, %%esp\n"
-        "pushl %3\n"
-        "pushl %4\n"
+        // Store them below StackPos before switching, so code that finds
+        // itself on the extra stack always has a valid hop back anchor.
+        "movw %w5, %%ds\n"
+        "movl %6, %5\n"
+        "movl %3, -4(%5)\n"
+        "movl %4, -8(%5)\n"
+        "leal -8(%5), %4\n"
+        // Copy stack seg to %ss and set %esp
+        "movw %%ds, %w5\n"
+        "movw %w5, %%ss\n"
+        "movl %4, %%esp\n"
         // Call func
         "calll *%2\n"
         "popl %4\n"
@@ -361,8 +394,10 @@ __stack_hop(u32 eax, u32 edx, void *func)
         "movw %w3, %%ss\n"
         "movl %4, %%esp"
         : "+a" (eax), "+d" (edx), "+c" (func), "=&r" (bkup_ss), "=&r" (bkup_esp)
-        : "m" (StackPos), "r" (stack_seg)
+          , "+r" (stack_seg)
+        : "m" (StackPos)
         : "cc", "memory");
+    SET_LOW(ExtraStackInUse, 0);
     return eax;
 }
 
@@ -376,26 +411,40 @@ __stack_hop_back(u32 eax, u32 edx, void *func)
         return ((u32 (*)(u32, u32))func)(eax, edx);
     ASSERT16();
     u16 bkup_ss;
-    u32 bkup_stack_pos, temp;
+    u32 bkup_stack_pos, extra_esp;
     asm volatile(
-        // Backup stack_pos and current %ss/%esp
+        // Backup stack_pos, the in-use flag and current %ss/%esp.
+        // StackPos keeps pointing at the caller's %ss/%esp until this
+        // code is off the extra stack.
         "movl %6, %4\n"
+        "movzbl %7, %5\n"
+        "pushl %5\n"
         "movw %%ss, %w3\n"
-        "movl %%esp, %6\n"
+        "movl %%esp, %5\n"
         // Restore original callers' %ss/%esp
-        "movl -4(%4), %5\n"
-        "movl %5, %%ss\n"
-        "movw %%ds:-8(%4), %%sp\n"
-        "movl %5, %%ds\n"
+        "movw -4(%4), %%ss\n"
+        "movw -8(%4), %%sp\n"
+        "movw -4(%4), %%ds\n"
+        // Hand the extra stack below the current position to new entries
+        "movw %w3, %%es\n"
+        "movl %5, %%es:%6\n"
+        "movb $0, %%es:%7\n"
         // Call func
         "calll *%2\n"
-        // Restore %ss/%esp and stack_pos
+        // Mark the extra stack busy and restore stack_pos before
+        // returning to it
+        "movw %w3, %%es\n"
+        "movb $1, %%es:%7\n"
+        "movl %4, %%es:%6\n"
+        // Restore %ss/%esp and the in-use flag
         "movw %w3, %%ds\n"
         "movw %w3, %%ss\n"
-        "movl %6, %%esp\n"
-        "movl %4, %6"
+        "movl %5, %%esp\n"
+        "popl %%ecx\n"
+        "movb %%cl, %7"
         : "+a" (eax), "+d" (edx), "+c" (func), "=&r" (bkup_ss)
-          , "=&r" (bkup_stack_pos), "=&r" (temp), "+m" (StackPos)
+          , "=&r" (bkup_stack_pos), "=&r" (extra_esp), "+m" (StackPos)
+          , "+m" (ExtraStackInUse)
         :
         : "cc", "memory");
     return eax;

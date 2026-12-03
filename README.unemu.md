@@ -49,6 +49,34 @@ Base: upstream `rel-1.17.0` (`b52ca86e094d19b58e2304417787e96b940e39c6`).
   unchanged; the fallback only reads port 51Eh and writes nothing unless
   that read returns the identification word. Emulator-specific; not for
   upstream.
+- `stacks: do not reenter the extra stack while a handler owns it` — every
+  hardware interrupt entry, and every software interrupt entry with
+  `CONFIG_ENTRY_EXTRASTACK`, built its frame at `StackPos` on the single
+  extra stack. Only `stack_hop_back()` moved `StackPos`, so an entry made
+  while a handler was still running on the extra stack, without having
+  hopped back, overwrote that handler's frame. Windows 95 does this in a
+  DOS virtual machine: it suspends `handle_08` at a trapped port read (the
+  serial console's line status read) and then calls INT 15h in the same
+  virtual machine, on the same stack; when `handle_08` resumed it returned
+  through the overwritten frame and faulted. A flag in the low zone,
+  `ExtraStackInUse`, now marks the extra stack busy: an entry sets it
+  before it switches to the extra stack and clears it only after it has
+  switched back and read its frame. An entry that finds the flag set runs
+  on its caller's stack through `irqentry_arg`, as a classic BIOS does and
+  as the `CONFIG_ENTRY_EXTRASTACK=n` software entries already do.
+  `stack_hop_back()` clears the flag only while its function runs on the
+  caller's stack, and it moves `StackPos` down only after it has left the
+  extra stack and back before it returns to it, so code that runs on the
+  extra stack, nested entries included, always finds the caller's stack
+  pointer stored just below `StackPos`; `stack_hop()` stores that pointer
+  before it switches. The resume entry now runs on its own 512-byte stack
+  in the low zone instead of the top of the extra stack, because a program
+  that resets the CPU and continues through 40h:67h may still have BIOS
+  frames on the extra stack, and `on_extra_stack()` now also checks the
+  upper end of the extra stack. POST, INT 18h, INT 19h and the 32-bit
+  resume path (S3 resume or reboot) abandon every context that may be
+  using the extra stack, so they reset `StackPos` and the flag. Entries
+  that do not nest behave as before. Intended for upstream submission.
 
 ## Building
 

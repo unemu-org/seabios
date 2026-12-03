@@ -1031,6 +1031,8 @@ void VISIBLE32FLAT
 handle_18(void)
 {
     debug_enter(NULL, DEBUG_HDL_18);
+    // Booting abandons every context that was using the extra stack.
+    extra_stack_reset();
     int seq = BootSequence + 1;
     BootSequence = seq;
     do_boot(seq);
@@ -1041,6 +1043,8 @@ void VISIBLE32FLAT
 handle_19(void)
 {
     debug_enter(NULL, DEBUG_HDL_19);
+    // Booting abandons every context that was using the extra stack.
+    extra_stack_reset();
     BootSequence = 0;
     do_boot(0);
 }

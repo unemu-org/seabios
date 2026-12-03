@@ -149,6 +149,10 @@ handle_resume32(int status)
     ASSERT32FLAT();
     dprintf(1, "In 32bit resume\n");
 
+    // Neither an S3 resume nor a reboot returns to a context that was
+    // using the extra stack.
+    extra_stack_reset();
+
     if (status == 0xfe)
         s3_resume();
 

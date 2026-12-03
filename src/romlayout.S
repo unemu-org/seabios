@@ -227,11 +227,12 @@ entry_resume:
         // Disable interrupts
         cli
         cld
-        // Use the ExtraStack in low mem.
+        // Use the ResumeStack in low mem; the extra stack may still hold
+        // live frames of the program that reset the CPU.
         movl $_zonelow_seg, %eax
         movw %ax, %ds
         movw %ax, %ss
-        movl $ExtraStack + BUILD_EXTRA_STACK_SIZE, %esp
+        movl $ResumeStack + BUILD_RESUME_STACK_SIZE, %esp
         // Call handler.
         jmp handle_resume
 
@@ -466,6 +467,24 @@ entry_sercon:
  * Interrupt entry points
  ****************************************************************/
 
+        // ExtraStackInUse marks the extra stack busy: an entry sets it
+        // before it switches to the extra stack and clears it only after
+        // it has switched back and read its frame (stack_hop_back clears
+        // it while its function runs on the caller's stack).  An entry
+        // made while it is set (an exception, or a supervisor that traps
+        // an access inside a handler and calls the BIOS again) would
+        // overwrite the live frame at StackPos, so it runs on its
+        // caller's stack.
+
+        // Clear ExtraStackInUse from the caller's stack, all registers kept
+        .macro EXTRASTACK_RELEASE
+        pushw %ds
+        pushw $_zonelow_seg
+        popw %ds
+        movb $0, ExtraStackInUse
+        popw %ds
+        .endm
+
         // Main entry point for hardware interrupts handled on extra stack
         DECLFUNC irqentry_extrastack
 irqentry_extrastack:
@@ -475,6 +494,9 @@ irqentry_extrastack:
         pushl %eax
         movl $_zonelow_seg, %eax
         movl %eax, %ds
+        cmpb $0, ExtraStackInUse // Run on caller's stack if already in use
+        jne 1f
+        movb $1, ExtraStackInUse
         movl StackPos, %eax
         subl $PUSHBREGS_size+8, %eax
         SAVEBREGS_POP_DSEAX
@@ -491,7 +513,12 @@ irqentry_extrastack:
         movw PUSHBREGS_size+4(%eax), %ss
         movl PUSHBREGS_size(%eax), %esp
         RESTOREBREGS_DSEAX
+        EXTRASTACK_RELEASE
         iretw
+
+1:      popl %eax               // Extra stack busy - use caller's stack
+        popw %ds
+        jmp irqentry_arg
 
         // Main entry point for software interrupts handled on extra stack
         DECLFUNC irqentry_arg_extrastack
@@ -502,6 +529,9 @@ irqentry_arg_extrastack:
         pushl %eax
         movl $_zonelow_seg, %eax
         movl %eax, %ds
+        cmpb $0, ExtraStackInUse // Run on caller's stack if already in use
+        jne 1f
+        movb $1, ExtraStackInUse
         movl StackPos, %eax
         subl $PUSHBREGS_size+16, %eax
         SAVEBREGS_POP_DSEAX     // Save registers on extra stack
@@ -524,7 +554,12 @@ irqentry_arg_extrastack:
         pushw BREGS_flags(%eax)
         pushl BREGS_code(%eax)
         RESTOREBREGS_DSEAX
+        EXTRASTACK_RELEASE
         iretw
+
+1:      popl %eax               // Extra stack busy - use caller's stack
+        popw %ds
+        jmp irqentry_arg
 
         // Main entry point for software interrupts (using caller's stack)
         DECLFUNC irqentry_arg

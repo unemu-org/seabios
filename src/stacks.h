@@ -15,7 +15,8 @@ u32 __call32(void *func, u32 eax, u32 errret);
         extern void _cfunc32flat_ ##func (void);                \
         __call32( _cfunc32flat_ ##func , (u32)(eax), (errret)); \
     })
-extern u8 ExtraStack[], *StackPos;
+extern u8 ExtraStack[], *StackPos, ExtraStackInUse;
+void extra_stack_reset(void);
 u32 __stack_hop(u32 eax, u32 edx, void *func);
 #define stack_hop(func, eax, edx)               \
     __stack_hop((u32)(eax), (u32)(edx), (func))
